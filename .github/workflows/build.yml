@@ -29,14 +29,24 @@ jobs:
             curl xz-utils ca-certificates
           df -h /
 
-      - name: Fetch kernel source
+      - name: Fetch kernel sources (multi-repo layout)
         run: |
-          curl -L --retry 5 --retry-delay 5 -o kernel.tar.gz \
+          set -euxo pipefail
+          mkdir -p kp/sm8750 kp/sm8750-modules kp/sm8750-devicetrees
+          curl -L --retry 5 --retry-delay 5 -o common.tar.gz \
             "https://codeload.github.com/LineageOS/android_kernel_oneplus_sm8750/tar.gz/01ee97578159bc9cb2a60f559d20510ce33add6a"
-          mkdir -p kernel
-          tar xzf kernel.tar.gz --strip-components=1 -C kernel
-          rm -f kernel.tar.gz
-          test -f kernel/Makefile
+          tar xzf common.tar.gz --strip-components=1 -C kp/sm8750
+          rm -f common.tar.gz
+          curl -L --retry 5 --retry-delay 5 -o modules.tar.gz \
+            "https://codeload.github.com/LineageOS/android_kernel_oneplus_sm8750-modules/tar.gz/e05c031ce1512477f2d5db7bfa26a859adfcfbc7"
+          tar xzf modules.tar.gz --strip-components=1 -C kp/sm8750-modules
+          rm -f modules.tar.gz
+          curl -L --retry 5 --retry-delay 5 -o devicetrees.tar.gz \
+            "https://codeload.github.com/LineageOS/android_kernel_oneplus_sm8750-devicetrees/tar.gz/2f46fad8ad309266de2405666016f8e0679883d5"
+          tar xzf devicetrees.tar.gz --strip-components=1 -C kp/sm8750-devicetrees
+          rm -f devicetrees.tar.gz
+          test -f kp/sm8750/Makefile
+          test -f kp/sm8750-modules/oplus/kernel/touchpanel/kernelFwUpdate/Kconfig
           df -h /
 
       - name: Fetch clang r596125
@@ -59,38 +69,43 @@ jobs:
       - name: Patch and configure
         run: |
           set -euxo pipefail
-          cd kernel
-          patch -p1 < ../patches/0001-sysvipc-kabi.patch
-          mkdir -p ../out
-          cp ../config/erhai_lineage24.config ../out/.config
-          export PATH="$PWD/../clang/bin:$PATH"
-          MAKE_ARGS="O=$PWD/../out ARCH=arm64 LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-"
+          ROOT=$PWD
+          cd kp/sm8750
+          patch -p1 < "$ROOT/patches/0001-sysvipc-kabi.patch"
+          mkdir -p "$ROOT/out"
+          cp "$ROOT/config/erhai_lineage24.config" "$ROOT/out/.config"
+          export PATH="$ROOT/clang/bin:$PATH"
+          MAKE_ARGS="O=$ROOT/out ARCH=arm64 LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- KCFLAGS=-D__ANDROID_COMMON_KERNEL__"
           make $MAKE_ARGS olddefconfig
           REL=$(make -s $MAKE_ARGS kernelrelease)
           echo "kernelrelease=$REL"
           test "$REL" = "6.6.144-4k-g01ee97578159"
-          grep -E '^CONFIG_(SYSVIPC|POSIX_MQUEUE|IPC_NS|PID_NS|USER_NS|DEVTMPFS|TMPFS_XATTR|TMPFS_POSIX_ACL|LOCALVERSION|LOCALVERSION_AUTO)=' ../out/.config
+          grep -E '^CONFIG_(SYSVIPC|POSIX_MQUEUE|IPC_NS|PID_NS|USER_NS|DEVTMPFS|TMPFS_XATTR|TMPFS_POSIX_ACL|LOCALVERSION|LOCALVERSION_AUTO)=' "$ROOT/out/.config"
 
       - name: Build Image
         run: |
           set -euxo pipefail
-          cd kernel
-          export PATH="$PWD/../clang/bin:$PATH"
-          make O=$PWD/../out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+          ROOT=$PWD
+          cd kp/sm8750
+          export PATH="$ROOT/clang/bin:$PATH"
+          make O=$ROOT/out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS=-D__ANDROID_COMMON_KERNEL__ \
             -j"$(nproc)" Image
 
       - name: Build modules (for Module.symvers) and strip vmlinux
         run: |
           set -euxo pipefail
-          cd kernel
-          export PATH="$PWD/../clang/bin:$PATH"
-          make O=$PWD/../out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+          ROOT=$PWD
+          cd kp/sm8750
+          export PATH="$ROOT/clang/bin:$PATH"
+          make O=$ROOT/out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS=-D__ANDROID_COMMON_KERNEL__ \
             -j"$(nproc)" modules || true
-          ls -l ../out/Module.symvers || true
-          llvm-strip --strip-debug -o ../out/vmlinux.stripped ../out/vmlinux
-          ls -lh ../out/arch/arm64/boot/Image ../out/vmlinux ../out/vmlinux.stripped ../out/System.map ../out/Module.symvers 2>/dev/null || true
+          ls -l "$ROOT/out/Module.symvers" || true
+          llvm-strip --strip-debug -o "$ROOT/out/vmlinux.stripped" "$ROOT/out/vmlinux"
+          ls -lh "$ROOT/out/arch/arm64/boot/Image" "$ROOT/out/vmlinux" "$ROOT/out/vmlinux.stripped" "$ROOT/out/System.map" "$ROOT/out/Module.symvers" 2>/dev/null || true
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -99,7 +114,6 @@ jobs:
           if-no-files-found: error
           path: |
             out/arch/arm64/boot/Image
-            out/vmlinux
             out/vmlinux.stripped
             out/System.map
             out/Module.symvers
