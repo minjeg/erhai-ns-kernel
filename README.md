@@ -17,7 +17,7 @@ GKI 的 `SYSVIPC` 需要打 KABI padding 补丁，否则厂商模块会因结构
 
 ## 每次 LineageOS OTA 之后
 
-先正常更新并重启（OTA 会覆盖 boot，命名空间和 KernelSU 都会消失，`adb root` 仍在），
+先正常更新并重启（OTA 会覆盖 boot，命名空间会消失，`adb root` 仍在），
 然后重新连接 adb，在 Termux 里执行：
 
 ```bash
