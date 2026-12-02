@@ -27,14 +27,17 @@ BACKUP_ROOT=${BACKUP_ROOT:-$HOME/archive/erhai-kernel-backup}
 DO_FLASH=0
 DO_UPLOAD=0
 PREPARE_ONLY=0
-for a in "$@"; do
-  case "$a" in
+USE_RUN_ID=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --flash) DO_FLASH=1 ;;
     --upload) DO_UPLOAD=1 ;;
     --prepare-only) PREPARE_ONLY=1 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
-    *) echo "unknown arg: $a" >&2; exit 2 ;;
+    --run-id) shift; USE_RUN_ID=${1:-}; [ -n "$USE_RUN_ID" ] || { echo "--run-id needs an id" >&2; exit 2; } ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 log() { printf '\n==> %s\n' "$*"; }
@@ -154,29 +157,41 @@ if [ "$PREPARE_ONLY" = 1 ]; then
 fi
 
 REPO_SLUG=$("$GH" repo view --json nameWithOwner -q .nameWithOwner)
-if ! git diff --quiet -- build.env config/erhai.config; then
-  log "committing and pushing build inputs"
-  git add build.env config/erhai.config
-  git -c user.name="${GIT_AUTHOR_NAME:-$(git config user.name || echo minjeg)}" \
-      -c user.email="${GIT_AUTHOR_EMAIL:-$(git config user.email || echo minjeg@users.noreply.github.com)}" \
-      commit -q -m "kernel: update for $EXPECTED_RELEASE"
-  git push -q
+if [ -n "$USE_RUN_ID" ]; then
+  RUN_ID=$USE_RUN_ID
+  log "using existing run $RUN_ID"
+  STATUS=$("$GH" run view "$RUN_ID" -R "$REPO_SLUG" --json status,conclusion --jq '.status+" "+(.conclusion//"")')
+  case "$STATUS" in
+    "completed success") ;;
+    completed*) die "run $RUN_ID did not succeed: $STATUS" ;;
+    *) log "run is $STATUS; waiting"; "$GH" run watch "$RUN_ID" -R "$REPO_SLUG" --exit-status --interval 30 \
+         || die "cloud build failed: run $RUN_ID" ;;
+  esac
 else
-  log "build inputs unchanged; rebuilding anyway"
-fi
+  if ! git diff --quiet -- build.env config/erhai.config; then
+    log "committing and pushing build inputs"
+    git add build.env config/erhai.config
+    git -c user.name="${GIT_AUTHOR_NAME:-$(git config user.name || echo minjeg)}" \
+        -c user.email="${GIT_AUTHOR_EMAIL:-$(git config user.email || echo minjeg@users.noreply.github.com)}" \
+        commit -q -m "kernel: update for $EXPECTED_RELEASE"
+    git push -q
+  else
+    log "build inputs unchanged; rebuilding anyway"
+  fi
 
-log "triggering cloud build"
-"$GH" workflow run build.yml -R "$REPO_SLUG"
-RUN_ID=""
-for _ in $(seq 1 20); do
-  sleep 5
-  RUN_ID=$("$GH" run list -R "$REPO_SLUG" --workflow=build.yml --limit 1 --json databaseId --jq '.[0].databaseId')
-  [ -n "$RUN_ID" ] && break
-done
-[ -n "$RUN_ID" ] || die "could not find triggered workflow run"
-log "watching run $RUN_ID"
-"$GH" run watch "$RUN_ID" -R "$REPO_SLUG" --exit-status --interval 30 \
-  || die "cloud build failed: run $RUN_ID (gh run view $RUN_ID -R $REPO_SLUG --log-failed)"
+  log "triggering cloud build"
+  "$GH" workflow run build.yml -R "$REPO_SLUG"
+  RUN_ID=""
+  for _ in $(seq 1 20); do
+    sleep 5
+    RUN_ID=$("$GH" run list -R "$REPO_SLUG" --workflow=build.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+    [ -n "$RUN_ID" ] && break
+  done
+  [ -n "$RUN_ID" ] || die "could not find triggered workflow run"
+  log "watching run $RUN_ID"
+  "$GH" run watch "$RUN_ID" -R "$REPO_SLUG" --exit-status --interval 30 \
+    || die "cloud build failed: run $RUN_ID (gh run view $RUN_ID -R $REPO_SLUG --log-failed)"
+fi
 
 ART="$WORKDIR/artifact"
 log "downloading artifact"
