@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, glob, os, struct, sys
+import argparse, glob, os, re, struct, subprocess, sys
 
 MODULE_NAME_LEN = 56
 
@@ -52,11 +52,26 @@ def parse_ko_versions(path):
             out[sym] = crc
     return out
 
+def module_exports(paths, nm='nm'):
+    exports = set()
+    for p in paths:
+        try:
+            out = subprocess.run([nm, p], capture_output=True, text=True, timeout=60)
+        except Exception as e:
+            print(f'  warning: nm failed for {p}: {e}', file=sys.stderr)
+            continue
+        for line in out.stdout.splitlines():
+            m = re.search(r'\b(__ksymtab_gpl_|__ksymtab_)(\S+)$', line)
+            if m:
+                exports.add(m.group(2))
+    return exports
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--symvers', required=True)
     ap.add_argument('--modules', required=True)
     ap.add_argument('--max-list', type=int, default=30)
+    ap.add_argument('--nm', default='nm')
     args = ap.parse_args()
 
     kernel = parse_symvers(args.symvers)
@@ -75,23 +90,27 @@ def main():
 
     missing = sorted(s for s in expected if s not in kernel)
     mismatch = sorted(s for s in expected if s in kernel and kernel[s] != expected[s])
-    print(f'missing: {len(missing)}, crc mismatch: {len(mismatch)}, ok: {len(expected) - len(missing) - len(mismatch)}')
+    exports = module_exports(files, args.nm)
+    missing_vmlinux = [s for s in missing if s not in exports]
+    missing_module = [s for s in missing if s in exports]
+    print(f'missing from vmlinux: {len(missing)} ({len(missing_module)} provided by other modules, {len(missing_vmlinux)} truly missing)')
+    print(f'crc mismatch: {len(mismatch)}, ok: {len(expected) - len(missing) - len(mismatch)}')
 
     if 'module_layout' in expected:
         ml = expected['module_layout']
         print(f'module_layout expected={ml:#x} kernel={kernel.get("module_layout", -1):#x} '
               f'{"OK" if kernel.get("module_layout") == ml else "MISMATCH"}')
 
-    if missing:
-        print('missing symbols (first {}):'.format(args.max_list))
-        for s in missing[:args.max_list]:
+    if missing_vmlinux:
+        print('truly missing symbols (first {}):'.format(args.max_list))
+        for s in missing_vmlinux[:args.max_list]:
             print(f'  {s}  (needed by {os.path.basename(origin[s])})')
     if mismatch:
         print('crc mismatches (first {}):'.format(args.max_list))
         for s in mismatch[:args.max_list]:
             print(f'  {s}  expected={expected[s]:#x} got={kernel[s]:#x}  ({os.path.basename(origin[s])})')
 
-    return 1 if (missing or mismatch) else 0
+    return 1 if (missing_vmlinux or mismatch) else 0
 
 if __name__ == '__main__':
     sys.exit(main())

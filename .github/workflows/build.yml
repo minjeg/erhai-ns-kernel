@@ -13,12 +13,18 @@ jobs:
     steps:
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/share/powershell
+          for d in /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache /usr/local/share/boost; do
+            sudo rm -rf "$d" &
+          done
+          wait
           sudo apt-get clean
           df -h /
 
       - name: Checkout builder repo
         uses: actions/checkout@v4
+
+      - name: Show build env
+        run: cat build.env
 
       - name: Install build deps
         run: |
@@ -32,17 +38,18 @@ jobs:
       - name: Fetch kernel sources (multi-repo layout)
         run: |
           set -euxo pipefail
+          set -a; . ./build.env; set +a
           mkdir -p kp/sm8750 kp/sm8750-modules kp/sm8750-devicetrees
           curl -L --retry 5 --retry-delay 5 -o common.tar.gz \
-            "https://codeload.github.com/LineageOS/android_kernel_oneplus_sm8750/tar.gz/01ee97578159bc9cb2a60f559d20510ce33add6a"
+            "https://codeload.github.com/${KERNEL_REPO}/tar.gz/${KERNEL_SHA}"
           tar xzf common.tar.gz --strip-components=1 -C kp/sm8750
           rm -f common.tar.gz
           curl -L --retry 5 --retry-delay 5 -o modules.tar.gz \
-            "https://codeload.github.com/LineageOS/android_kernel_oneplus_sm8750-modules/tar.gz/e05c031ce1512477f2d5db7bfa26a859adfcfbc7"
+            "https://codeload.github.com/${MODULES_REPO}/tar.gz/${MODULES_SHA}"
           tar xzf modules.tar.gz --strip-components=1 -C kp/sm8750-modules
           rm -f modules.tar.gz
           curl -L --retry 5 --retry-delay 5 -o devicetrees.tar.gz \
-            "https://codeload.github.com/LineageOS/android_kernel_oneplus_sm8750-devicetrees/tar.gz/2f46fad8ad309266de2405666016f8e0679883d5"
+            "https://codeload.github.com/${DEVICETREES_REPO}/tar.gz/${DEVICETREES_SHA}"
           tar xzf devicetrees.tar.gz --strip-components=1 -C kp/sm8750-devicetrees
           rm -f devicetrees.tar.gz
           test -f kp/sm8750/Makefile
@@ -69,17 +76,18 @@ jobs:
       - name: Patch and configure
         run: |
           set -euxo pipefail
+          set -a; . ./build.env; set +a
           ROOT=$PWD
           cd kp/sm8750
           patch -p1 < "$ROOT/patches/0001-sysvipc-kabi.patch"
           mkdir -p "$ROOT/out"
-          cp "$ROOT/config/erhai_lineage24.config" "$ROOT/out/.config"
+          cp "$ROOT/config/erhai.config" "$ROOT/out/.config"
           export PATH="$ROOT/clang/bin:$PATH"
           MAKE_ARGS="O=$ROOT/out ARCH=arm64 LLVM=1 LLVM_IAS=1 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- KCFLAGS=-D__ANDROID_COMMON_KERNEL__"
           make $MAKE_ARGS olddefconfig
           REL=$(make -s $MAKE_ARGS kernelrelease)
           echo "kernelrelease=$REL"
-          test "$REL" = "6.6.144-4k-g01ee97578159"
+          test "$REL" = "$EXPECTED_RELEASE"
           grep -E '^CONFIG_(SYSVIPC|POSIX_MQUEUE|IPC_NS|PID_NS|USER_NS|DEVTMPFS|TMPFS_XATTR|TMPFS_POSIX_ACL|LOCALVERSION|LOCALVERSION_AUTO)=' "$ROOT/out/.config"
 
       - name: Build Image
@@ -105,6 +113,7 @@ jobs:
             -j"$(nproc)" modules || true
           ls -l "$ROOT/out/Module.symvers" || true
           llvm-strip --strip-debug -o "$ROOT/out/vmlinux.stripped" "$ROOT/out/vmlinux"
+          cp "$ROOT/out/.config" "$ROOT/out/kernel.config"
           ls -lh "$ROOT/out/arch/arm64/boot/Image" "$ROOT/out/vmlinux" "$ROOT/out/vmlinux.stripped" "$ROOT/out/System.map" "$ROOT/out/Module.symvers" 2>/dev/null || true
 
       - name: Upload artifacts
@@ -117,4 +126,4 @@ jobs:
             out/vmlinux.stripped
             out/System.map
             out/Module.symvers
-            out/.config
+            out/kernel.config
