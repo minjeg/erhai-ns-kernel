@@ -114,7 +114,8 @@ jobs:
           fi
           test -f "$ROOT/out/security/selinux/flask.h"
           test -f "$ROOT/out/security/selinux/av_permissions.h"
-          cp "$ROOT/art/Module.symvers" "$ROOT/out/Module.symvers"
+          cp "$ROOT/art/Module.symvers" "$ROOT/out/Module.symvers.full"
+          : > "$ROOT/out/Module.symvers"
           cp "$ROOT/art/vmlinux.stripped" "$ROOT/out/vmlinux"
           ls -lh "$ROOT/out/Module.symvers" "$ROOT/out/vmlinux"
 
