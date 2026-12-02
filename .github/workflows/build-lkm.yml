@@ -101,7 +101,19 @@ jobs:
           echo "kernelrelease=$REL"
           test "$REL" = "$EXPECTED_RELEASE"
           make $MAKE_ARGS modules_prepare
-          make $MAKE_ARGS security/selinux/flask.h
+          mkdir -p "$ROOT/out/security/selinux"
+          make $MAKE_ARGS security/selinux/ || true
+          if [ ! -f "$ROOT/out/security/selinux/flask.h" ]; then
+            make $MAKE_ARGS scripts/selinux/genheaders/ || true
+            GENH=$(find "$ROOT/out/scripts/selinux" -name genheaders -type f | head -1)
+            if [ -z "$GENH" ]; then
+              gcc kp/sm8750/scripts/selinux/genheaders/genheaders.c                 -I kp/sm8750/include/uapi -I kp/sm8750/include                 -I kp/sm8750/arch/arm64/include/uapi -I kp/sm8750/arch/arm64/include/generated/uapi                 -I kp/sm8750/security/selinux/include -o "$ROOT/genheaders"
+              GENH="$ROOT/genheaders"
+            fi
+            "$GENH" "$ROOT/out/security/selinux/flask.h" "$ROOT/out/security/selinux/av_permissions.h"
+          fi
+          test -f "$ROOT/out/security/selinux/flask.h"
+          test -f "$ROOT/out/security/selinux/av_permissions.h"
           cp "$ROOT/art/Module.symvers" "$ROOT/out/Module.symvers"
           cp "$ROOT/art/vmlinux.stripped" "$ROOT/out/vmlinux"
           ls -lh "$ROOT/out/Module.symvers" "$ROOT/out/vmlinux"
