@@ -127,7 +127,7 @@ jobs:
           cd kp/sm8750
           make O=$ROOT/out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- \
-            KCFLAGS=-D__ANDROID_COMMON_KERNEL__ CONFIG_KSU=m \
+            KCFLAGS=-D__ANDROID_COMMON_KERNEL__ CONFIG_KSU=m KBUILD_MODPOST_WARN=1 \
             M=$ROOT/ksu/kernel -j"$(nproc)" modules
           ls -lh "$ROOT/ksu/kernel/kernelsu.ko"
           strings -a "$ROOT/ksu/kernel/kernelsu.ko" | grep -m1 '^vermagic='
