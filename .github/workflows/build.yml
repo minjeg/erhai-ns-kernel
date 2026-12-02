@@ -127,4 +127,3 @@ jobs:
             out/System.map
             out/Module.symvers
             out/kernel.config
-            ksu/kernel/kernelsu.ko
