@@ -23,11 +23,8 @@ jobs:
     steps:
       - name: Free disk space
         run: |
-          for d in /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache /usr/local/share/boost; do
-            sudo rm -rf "$d" &
-          done
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc &
           wait
-          sudo apt-get clean
           df -h /
 
       - name: Checkout builder repo
@@ -104,6 +101,7 @@ jobs:
           echo "kernelrelease=$REL"
           test "$REL" = "$EXPECTED_RELEASE"
           make $MAKE_ARGS modules_prepare
+          make $MAKE_ARGS security/selinux/flask.h
           cp "$ROOT/art/Module.symvers" "$ROOT/out/Module.symvers"
           cp "$ROOT/art/vmlinux.stripped" "$ROOT/out/vmlinux"
           ls -lh "$ROOT/out/Module.symvers" "$ROOT/out/vmlinux"
