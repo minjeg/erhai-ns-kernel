@@ -116,24 +116,6 @@ jobs:
           cp "$ROOT/out/.config" "$ROOT/out/kernel.config"
           ls -lh "$ROOT/out/arch/arm64/boot/Image" "$ROOT/out/vmlinux" "$ROOT/out/vmlinux.stripped" "$ROOT/out/System.map" "$ROOT/out/Module.symvers" 2>/dev/null || true
 
-      - name: Build KernelSU LKM (tiann v3.3.1, uapi 5)
-        run: |
-          set -euxo pipefail
-          set -a; . ./build.env; set +a
-          ROOT=$PWD
-          git clone --branch v3.3.1 https://github.com/tiann/KernelSU.git ksu
-          ( cd ksu && git rev-list --count HEAD && git describe --tags --always )
-          export PATH="$ROOT/clang/bin:$PATH"
-          cd kp/sm8750
-          make O=$ROOT/out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-            CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- \
-            KCFLAGS=-D__ANDROID_COMMON_KERNEL__ CONFIG_KSU=m KBUILD_MODPOST_WARN=1 \
-            M=$ROOT/ksu/kernel -j"$(nproc)" modules
-          ls -lh "$ROOT/ksu/kernel/kernelsu.ko"
-          strings -a "$ROOT/ksu/kernel/kernelsu.ko" | grep -m1 '^vermagic='
-          gcc "$ROOT/ksu/kernel/tools/check_symbol.c" -o "$ROOT/ksu/kernel/check_symbol"
-          "$ROOT/ksu/kernel/check_symbol" "$ROOT/ksu/kernel/kernelsu.ko" "$ROOT/out/vmlinux"
-
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
