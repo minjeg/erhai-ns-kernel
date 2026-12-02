@@ -43,9 +43,16 @@ jobs:
         run: |
           curl -L --retry 5 --retry-delay 5 -o clang.tar.gz \
             "https://github.com/jaymvictorino/clang-r596125-mirror/releases/download/v0.0.1/linux-x86-refs-heads-mirror-goog-main-llvm-toolchain-source-clang-r596125.tar.gz"
-          mkdir -p clang
-          tar xzf clang.tar.gz -C clang --strip-components=1
+          mkdir -p clang_extract
+          tar xzf clang.tar.gz -C clang_extract
           rm -f clang.tar.gz
+          if [ -x clang_extract/bin/clang ]; then
+            mv clang_extract clang
+          elif [ -x clang_extract/clang-r596125/bin/clang ]; then
+            mv clang_extract/clang-r596125 clang
+          else
+            echo "unexpected clang tarball layout"; find clang_extract -maxdepth 3 -name clang -type f | head; exit 1
+          fi
           ./clang/bin/clang --version
           df -h /
 
