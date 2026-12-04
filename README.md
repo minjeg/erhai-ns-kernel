@@ -17,8 +17,8 @@ GKI 的 `SYSVIPC` 需要打 KABI padding 补丁，否则厂商模块会因结构
 
 ## 每次 LineageOS OTA 之后
 
-先正常更新并重启（OTA 会覆盖 boot，命名空间会消失，`adb root` 仍在），
-然后重新连接 adb，在 Termux 里执行：
+先正常更新并重启（OTA 会覆盖 boot，命名空间会消失，`su` 仍在），
+然后在 Termux 里执行：
 
 ```bash
 cd ~/src/erhai-ns-build
@@ -38,11 +38,11 @@ FTP_URL=ftp://10.85.241.141:2121/erhai-kernel-backup \
 脚本会：
 
 1. 从设备读取 `uname -r` 和 `ro.build.date.utc`，得到内核版本、commit、Lineage 分支、当前 slot
-2. 拉取 `/proc/config.gz`，只覆盖 namespace 相关选项，写入 `config/erhai.config`
+2. 读取 `/proc/config.gz`，只覆盖 namespace 相关选项，写入 `config/erhai.config`
 3. 按 ROM 构建时间解析 modules / devicetrees 的 commit，更新 `build.env`
 4. commit + push 并触发 GitHub Actions
 5. 下载产物，检查内嵌的 release 字符串
-6. 拉取 `/vendor_dlkm/lib/modules`，逐项比对 `Module.symvers`：
+6. 复制 `/vendor_dlkm/lib/modules`，逐项比对 `Module.symvers`：
    - `module_layout` 必须一致
    - 所有共享导出符号 CRC 必须为 0 不匹配
    - vmlinux 未导出但由其它厂商模块导出的符号会自动排除
@@ -56,17 +56,18 @@ Actions run，不重新构建。
 
 ```bash
 pkg install git gh python3 binutils curl
-# magiskboot：从 Magisk APK 里取 lib/arm64-v8a/libmagiskboot.so
-export MAGISKBOOT=~/archive/erhai-kernel-backup/magiskboot
+# magiskboot：从 Magisk APK 里取 lib/arm64-v8a/libmagiskboot.so 到 ~/.local/bin/magiskboot
+export MAGISKBOOT=~/.local/bin/magiskboot
 ```
 
-需要 `adb root` 可用。OTA 后如果无线调试端口变了，先重新 `adb connect`。
+需要 KernelSU/Magisk 提供的 `su` 可用（默认命令 `su`，可用 `SU=` 覆盖），
+无需 adb 或无线调试。普通用户执行脚本，只有设备侧特权操作通过 `su -c` 运行。
 
 ## 注意
 
 - **不要**在 OTA 后直接刷旧的 `new_boot.img`：内核 commit、version 或厂商模块变了会造成
   vermagic/CRC 不匹配。必须像上面这样重新构建并跑 CRC 预检。
 - `--flash` 不会自动重启；重启会杀掉 Termux 里的会话，请手动重启。
-- 建议保留一份 stock boot 备份（脚本会拉取到 workdir 并可在 `--upload` 时上传 FTP）。
+- 建议保留一份 stock boot 备份（脚本会备份到 workdir 并可在 `--upload` 时上传 FTP）。
   起不来时用电脑 `fastboot flash boot boot_stock.img` 回刷。
 - 如果 KABI 补丁在新内核上应用失败，或 CRC 预检失败，脚本会中止，不会写入任何分区。

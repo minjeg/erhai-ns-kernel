@@ -11,7 +11,8 @@
 #   scripts/after-ota.sh --prepare-only # only refresh config + build.env and push
 #
 # Environment:
-#   MAGISKBOOT  path to magiskboot (default ~/archive/erhai-kernel-backup/magiskboot)
+#   SU          su command for local root (default su, e.g. KernelSU/Magisk)
+#   MAGISKBOOT  path to magiskboot (default ~/.local/bin/magiskboot)
 #   FTP_URL     e.g. ftp://10.85.241.141:2121/erhai-kernel-backup (for --upload)
 #
 set -euo pipefail
@@ -19,10 +20,13 @@ set -euo pipefail
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO_DIR"
 
-ADB=${ADB:-adb}
+SU=${SU:-su}
 GH=${GH:-gh}
-MAGISKBOOT=${MAGISKBOOT:-$HOME/archive/erhai-kernel-backup/magiskboot}
+MAGISKBOOT=${MAGISKBOOT:-$HOME/.local/bin/magiskboot}
 BACKUP_ROOT=${BACKUP_ROOT:-$HOME/archive/erhai-kernel-backup}
+
+# Run a command locally as root. Pass the command as one shell string.
+dev() { "$SU" -c "$*"; }
 
 DO_FLASH=0
 DO_UPLOAD=0
@@ -34,7 +38,7 @@ while [ $# -gt 0 ]; do
     --upload) DO_UPLOAD=1 ;;
     --prepare-only) PREPARE_ONLY=1 ;;
     --run-id) shift; USE_RUN_ID=${1:-}; [ -n "$USE_RUN_ID" ] || { echo "--run-id needs an id" >&2; exit 2; } ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -47,21 +51,19 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 # shellcheck disable=SC1091
 set -a; . ./build.env; set +a
 
-command -v "$ADB" >/dev/null || die "adb not found"
+command -v "$SU" >/dev/null || die "su not found"
 command -v "$GH" >/dev/null || die "gh not found"
 command -v python3 >/dev/null || die "python3 not found"
 [ -x "$MAGISKBOOT" ] || die "magiskboot not found: $MAGISKBOOT (set MAGISKBOOT=...)"
 
-"$ADB" root >/dev/null 2>&1 || true
-"$ADB" wait-for-device
-[ "$("$ADB" shell id -u | tr -d '\r')" = "0" ] || die "adb shell is not root (adb root failed)"
+[ "$(dev id -u)" = "0" ] || die "su is not available (root denied)"
 
-UNAME=$("$ADB" shell uname -r | tr -d '\r')
-BUILD_UTC=$("$ADB" shell getprop ro.build.date.utc | tr -d '\r')
-BUILD_DATE=$("$ADB" shell getprop ro.build.date | tr -d '\r')
-BRANCH=lineage-$("$ADB" shell getprop ro.lineage.build.version | tr -d '\r')
-SLOT=$("$ADB" shell getprop ro.boot.slot_suffix | tr -d '\r')
-FINGERPRINT=$("$ADB" shell getprop ro.build.fingerprint | tr -d '\r')
+UNAME=$(dev uname -r)
+BUILD_UTC=$(dev getprop ro.build.date.utc)
+BUILD_DATE=$(dev getprop ro.build.date)
+BRANCH=lineage-$(dev getprop ro.lineage.build.version)
+SLOT=$(dev getprop ro.boot.slot_suffix)
+FINGERPRINT=$(dev getprop ro.build.fingerprint)
 BOOT_PART="boot${SLOT}"
 
 [ -n "$UNAME" ] && [ -n "$BUILD_UTC" ] && [ -n "$BRANCH" ] || die "failed to read device properties"
@@ -97,8 +99,8 @@ log "build:    $BUILD_DATE ($BUILD_UTC)"
 log "revisions: modules=$MODULES_SHA devicetrees=$DEVICETREES_SHA"
 log "workdir:  $WORKDIR"
 
-log "pulling stock kernel config"
-"$ADB" pull /proc/config.gz "$WORKDIR/config.gz" >/dev/null
+log "reading stock kernel config"
+dev "cat /proc/config.gz" > "$WORKDIR/config.gz"
 zcat "$WORKDIR/config.gz" > "$WORKDIR/stock.config"
 
 log "applying namespace deltas to config"
@@ -203,16 +205,18 @@ log "checking kernel release"
 NEW_REL=$(strings -a "$IMAGE" | sed -n 's/^Linux version \([^ ]*\).*/\1/p' | head -1)
 [ "$NEW_REL" = "$EXPECTED_RELEASE" ] || die "release mismatch: got $NEW_REL want $EXPECTED_RELEASE"
 
-log "pulling vendor_dlkm modules and checking CRC/ABI"
+log "copying vendor_dlkm modules and checking CRC/ABI"
 rm -rf "$WORKDIR/vendor_modules"
-"$ADB" pull /vendor_dlkm/lib/modules "$WORKDIR/vendor_modules" >/dev/null
+mkdir -p "$WORKDIR/vendor_modules"
+dev "cp -a /vendor_dlkm/lib/modules/. '$WORKDIR/vendor_modules/'"
+dev "chown -R $(id -u):$(id -g) '$WORKDIR/vendor_modules'"
 python3 tools/verify_crc.py \
   --symvers "$ART/Module.symvers" \
   --modules "$WORKDIR/vendor_modules"
 
 log "backing up current boot${SLOT}"
-"$ADB" shell "dd if=/dev/block/by-name/${BOOT_PART} of=/data/local/tmp/boot_stock.img bs=4M" >/dev/null 2>&1
-"$ADB" pull /data/local/tmp/boot_stock.img "$WORKDIR/boot_stock.img" >/dev/null
+dev "dd if=/dev/block/by-name/${BOOT_PART} of='$WORKDIR/boot_stock.img' bs=4M" >/dev/null 2>&1
+[ -f "$WORKDIR/boot_stock.img" ] || die "failed to back up boot${SLOT}"
 
 log "repacking boot image"
 REPACK="$WORKDIR/repack"
@@ -242,14 +246,14 @@ fi
 
 if [ "$DO_FLASH" = 1 ]; then
   log "flashing ${BOOT_PART}"
-  "$ADB" push "$REPACK/new_boot.img" /data/local/tmp/new_boot.img >/dev/null
-  "$ADB" shell "sha256sum /data/local/tmp/new_boot.img" | grep -q "$NEW_SHA" || die "pushed image hash mismatch"
-  "$ADB" shell "dd if=/data/local/tmp/new_boot.img of=/dev/block/by-name/${BOOT_PART} bs=4M conv=fsync" >/dev/null 2>&1
-  "$ADB" shell sync
-  GOT=$("$ADB" shell "sha256sum /dev/block/by-name/${BOOT_PART}" | awk '{print $1}' | tr -d '\r')
+  NOW_SHA=$(sha256sum "$REPACK/new_boot.img" | cut -d' ' -f1)
+  [ "$NOW_SHA" = "$NEW_SHA" ] || die "local image hash changed: $NOW_SHA != $NEW_SHA"
+  dev "dd if='$REPACK/new_boot.img' of=/dev/block/by-name/${BOOT_PART} bs=4M conv=fsync" >/dev/null 2>&1
+  dev sync
+  GOT=$(dev "sha256sum /dev/block/by-name/${BOOT_PART}" | awk '{print $1}')
   [ "$GOT" = "$NEW_SHA" ] || die "readback hash mismatch: $GOT != $NEW_SHA"
   log "flash verified. Reboot manually (reboot will kill this Termux session)."
-  log "rollback: $ADB push $WORKDIR/boot_stock.img /data/local/tmp/boot_stock.img && $ADB shell 'dd if=/data/local/tmp/boot_stock.img of=/dev/block/by-name/${BOOT_PART} bs=4M conv=fsync && sync && reboot'"
+  log "rollback: dev \"dd if='$WORKDIR/boot_stock.img' of=/dev/block/by-name/${BOOT_PART} bs=4M conv=fsync && sync && reboot\""
 else
   log "not flashing (add --flash). Verified image: $REPACK/new_boot.img"
 fi
