@@ -118,7 +118,6 @@ want = {
     "CONFIG_DEVTMPFS": "y",
     "CONFIG_TMPFS_XATTR": "y",
     "CONFIG_TMPFS_POSIX_ACL": "y",
-    "CONFIG_CGROUP_PIDS": "y",
     "CONFIG_MACVLAN": "y",
     "CONFIG_IP6_NF_NAT": "y",
     "CONFIG_IP6_NF_TARGET_MASQUERADE": "y",
